@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Projekt AR - GitHub</title>
+    <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+    <script src="https://raw.githack.com/AR-js-org/AR.js/master/aframe/build/aframe-ar.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: system-ui, sans-serif; }
+        .komunikat {
+            position: fixed;
+            top: 12px;
+            left: 12px;
+            z-index: 999999;
+            background: rgba(0, 0, 0, 0.8);
+            color: #fff;
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-size: 13px;
+            max-width: 50%;
+            pointer-events: none;
+        }
+        .przycisk-kamera {
+            position: fixed;
+            top: 12px;
+            right: 12px;
+            z-index: 999999;
+            background: #111827;
+            color: #fff;
+            border: 2px solid #ffffff;
+            padding: 10px 14px;
+            border-radius: 10px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+        }
+    </style>
+</head>
+<body>
+    <div class="komunikat" id="status">Skieruj kamerę na marker...</div>
+    <button class="przycisk-kamera" id="btn-kamera" type="button">📷 Zmień kamerę</button>
+
+    <a-scene
+        embedded
+        vr-mode-ui="enabled: false"
+        arjs="sourceType: webcam; debugUIEnabled: false;"
+        renderer="colorManagement: true;">
+
+        <a-assets timeout="15000">
+            <a-asset-item id="model-3d" src="model.glb"></a-asset-item>
+        </a-assets>
+
+        <a-marker id="marker" type="pattern" url="marker.patt">
+            <a-entity id="kontener-skali" scale="10 10 10">
+                <a-gltf-model
+                    id="obiekt"
+                    src="#model-3d"
+                    position="0 0 0"
+                    rotation="0 0 0">
+                </a-gltf-model>
+            </a-entity>
+        </a-marker>
+
+        <a-light type="ambient" color="#ffffff" intensity="0.75"></a-light>
+        <a-light type="directional" color="#ffffff" intensity="0.6" position="-1 2 1"></a-light>
+        <a-entity camera></a-entity>
+    </a-scene>
+
+    <script>
+        // ============================================================
+        // TU MOŻESZ ZMIENIĆ ANIMACJĘ (opcjonalnie):
+        // "brak" | "obrot" | "unoszenie" | "pulsowanie" | "skakanie"
+        // ============================================================
+        const ANIMACJA = {
+            rodzaj: "brak",
+            czasMs: 4000,   // czas pełnego cyklu w ms (np. 2000 = 2 sekundy)
+            sila: 0.4       // wysokość unoszenia/skakania lub zakres pulsowania
+        };
+        // ============================================================
+
+        const obiektEl = document.querySelector("#obiekt");
+        const markerEl = document.querySelector("#marker");
+        const statusEl = document.querySelector("#status");
+        const btnKamera = document.querySelector("#btn-kamera");
+
+        const rodzaj = String(ANIMACJA.rodzaj || "brak").toLowerCase().trim();
+        const czas = Math.max(300, Number(ANIMACJA.czasMs) || 4000);
+        const sila = Math.max(0.05, Math.min(2, Number(ANIMACJA.sila) || 0.4));
+
+        let animString = "";
+        if (rodzaj === "unoszenie") {
+            animString = `property: position; from: 0 0 0; to: 0 ${sila} 0; dir: alternate; loop: true; dur: ${czas}; easing: easeInOutSine`;
+        } else if (rodzaj === "pulsowanie") {
+            const minS = Math.max(0.1, 1 - sila).toFixed(2);
+            const maxS = (1 + sila).toFixed(2);
+            animString = `property: scale; from: ${minS} ${minS} ${minS}; to: ${maxS} ${maxS} ${maxS}; dir: alternate; loop: true; dur: ${czas}; easing: easeInOutQuad`;
+        } else if (rodzaj === "skakanie") {
+            animString = `property: position; from: 0 0 0; to: 0 ${sila} 0; dir: alternate; loop: true; dur: ${Math.round(czas / 2)}; easing: easeOutQuad`;
+        } else if (rodzaj === "obrot") {
+            animString = `property: rotation; to: 0 360 0; loop: true; dur: ${czas}; easing: linear`;
+        }
+
+        if (animString) {
+            obiektEl.setAttribute("animation", animString);
+        }
+
+        markerEl.addEventListener("markerFound", () => {
+            statusEl.textContent = "Marker wykryty";
+        });
+
+        markerEl.addEventListener("markerLost", () => {
+            statusEl.textContent = "Szukam markera...";
+        });
+
+        obiektEl.addEventListener("model-error", () => {
+            statusEl.textContent = "Brak lub błąd pliku model.glb w repozytorium";
+        });
+
+        // --- Przełączanie kamer tylnych przyciskiem "Zmień kamerę" ---
+        let tylneKamery = [];
+        let aktualnyIndeks = 0;
+
+        async function pobierzTylneKamery() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+            const urzadzenia = await navigator.mediaDevices.enumerateDevices();
+            const wideo = urzadzenia.filter(d => d.kind === "videoinput");
+
+            const tylne = wideo.filter(d => {
+                const nazwa = (d.label || "").toLowerCase();
+                return nazwa.includes("back") || nazwa.includes("rear") || nazwa.includes("environment") ||
+                       (!nazwa.includes("front") && !nazwa.includes("user"));
+            });
+
+            tylneKamery = tylne.length > 0 ? tylne : wideo;
+        }
+
+        async function przelaczNaKolejnaKamere() {
+            if (tylneKamery.length === 0) {
+                await pobierzTylneKamery();
+            }
+            if (tylneKamery.length === 0) {
+                statusEl.textContent = "Nie wykryto innych kamer";
+                return;
+            }
+
+            const videoEl = document.querySelector("video");
+            if (!videoEl) return;
+
+            aktualnyIndeks = (aktualnyIndeks + 1) % tylneKamery.length;
+            const wybrana = tylneKamery[aktualnyIndeks];
+
+            try {
+                if (videoEl.srcObject) {
+                    videoEl.srcObject.getTracks().forEach(t => t.stop());
+                }
+                const strumien = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        deviceId: { exact: wybrana.deviceId },
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    },
+                    audio: false
+                });
+                videoEl.srcObject = strumien;
+                await videoEl.play();
+                statusEl.textContent = `Kamera ${aktualnyIndeks + 1}/${tylneKamery.length} — szukam markera...`;
+            } catch (err) {
+                statusEl.textContent = "Nie udało się przełączyć kamery";
+            }
+        }
+
+        window.addEventListener("arjs-video-loaded", async () => {
+            await pobierzTylneKamery();
+        });
+
+        btnKamera.addEventListener("click", przelaczNaKolejnaKamere);
+    </script>
+</body>
+</html>
